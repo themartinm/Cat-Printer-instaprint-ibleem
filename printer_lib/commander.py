@@ -75,6 +75,23 @@ class Commander(metaclass=ABCMeta):
     data_flow_pause = b'\x51\x78\xae\x01\x01\x00\x10\x70\xff'
     data_flow_resume = b'\x51\x78\xae\x01\x01\x00\x00\x00\xff'
 
+    v5x_flow_pause_markers = (
+        b'\xaa\x01',
+        data_flow_pause,
+        b'\x22\x21\xa8\x00\x01\x00\x20\xe0\xff',
+        b'\x22\x21\xae\x01\x01\x00\x10\x70\xff',
+        b'\x22\x21\xae\x00\x01\x00\x00\x00',
+        b'\x22\x21\xae\x00\x01\x00\x00\x00\xff',
+    )
+    v5x_flow_resume_markers = (
+        b'\xaa\x00',
+        data_flow_resume,
+        b'\x22\x21\xa8\x00\x01\x00\x30\x90\xff',
+        b'\x22\x21\xae\x01\x01\x00\x00\x00\xff',
+        b'\x22\x21\xae\x00\x01\x00\x10\x00',
+        b'\x22\x21\xae\x00\x01\x00\x10\x00\xff',
+    )
+
     def make_command(self, command_bit, payload: bytearray, *,
                      prefix=bytearray(), suffix=bytearray()):
         'Make bytes that to be used to control printer'
@@ -156,6 +173,45 @@ class Commander(metaclass=ABCMeta):
     def draw_compressed_bitmap(self, bitmap_data: bytearray):
         'TODO. Print `bitmap_data`, compress if worthy so'
         self.draw_bitmap(bitmap_data)
+
+    def make_v5x_command(self, command_bit: int, payload: bytes) -> bytes:
+        'Make 0x22 0x21 framed command for V5X / MXW01 / INSTAPRINT printers'
+        payload_len = int_to_bytes(len(payload), length=2)
+        return (
+            bytes([0x22, 0x21, command_bit, 0x00]) +
+            payload_len +
+            bytes(payload) +
+            bytes([crc8(payload), 0xff])
+        )
+
+    def v5x_query_version(self) -> bytes:
+        'Build V5X firmware version query command (0xB1)'
+        return self.make_v5x_command(0xb1, b'\x00')
+
+    def v5x_feed_paper(self) -> bytes:
+        'Build V5X paper feed command (0xA3, payload 0x05 0x00)'
+        return self.make_v5x_command(0xa3, b'\x05\x00')
+
+    def v5x_retract_paper(self) -> bytes:
+        'Build V5X paper retract command (0xA4, payload 0x05 0x00)'
+        return self.make_v5x_command(0xa4, b'\x05\x00')
+
+    def v5x_set_density(self, density: int) -> bytes:
+        'Build V5X thermal density command (0xA2)'
+        density = max(1, min(100, int(density)))
+        return self.make_v5x_command(0xa2, bytes([density]))
+
+    def v5x_start_print(self, height: int, mode: int = 0x00) -> bytes:
+        'Build V5X print start command (0xA9) for 384px-wide (48-byte) raster'
+        return (
+            bytes([0x22, 0x21, 0xa9, 0x00, 0x04, 0x00]) +
+            int_to_bytes(height, length=2) +
+            bytes([0x30, mode, 0x00, 0x00])
+        )
+
+    def v5x_end_print(self) -> bytes:
+        'Build V5X end-of-data command (0xAD)'
+        return bytes([0x22, 0x21, 0xad, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00])
 
     @abstractmethod
     def send(self, data):
